@@ -3,9 +3,15 @@
 ![Restaurant Operations Dashboard Preview](dashboard-preview.png)
 
 ## Executive Summary
-An end-to-end restaurant operations analysis combining the cleaned Balaji Fast Food Sales dataset (1,000 orders, 348 operating days, `2022-04-01` to `2023-03-30`) with daily **Open-Meteo** weather data (364 loaded days, 0 unmatched dates) in **Google BigQuery** (`portfolio_restaurants`), exported as a CSV for **Tableau Public** with zero Python and zero DAX.
+An end-to-end restaurant operations analysis combining the cleaned Balaji Fast Food Sales dataset (1,000 orders, 348 operating days, `2022-04-01` to `2023-03-30`) with daily **Open-Meteo** weather data (364 loaded days, 0 unmatched dates) in **Google BigQuery** (`portfolio_restaurants`, `US` multi-region), exported as a CSV for **Tableau Public** with zero Python and zero DAX.
 
 Total gross revenue is **275,230**. **Clear/Dry** days drive **82.07%** of revenue (225,895; 801.05/day avg), while **Rain** days average **747.50/day** (**-6.68%**) and **259.66** average ticket (**-6.89%** vs. 278.88 on Clear/Dry days). **Night** is the top daypart (**62,075**, **22.55%** of total; **302.80** avg ticket), and **Cash** leads overall payment volume (**48.27%** of revenue, peaking at **57.0%** during Midnight).
+
+## Data Sources & Open-Meteo Enrichment
+- **POS Orders (`stg_orders`):** Cleaned Balaji Fast Food Sales CSV (1,000 rows, 10 columns, `2022-04-01` to `2023-03-30`).
+- **Weather Data (`dim_weather_daily`):** Daily historical weather pulled from the **Open-Meteo Historical Weather API** (CC BY 4.0, no API key required) for `2022-04-01` to `2023-03-30` (364 days loaded, 0 unmatched dates) using Celsius (°C) and millimeters (mm) for daily max temperature, min temperature, and precipitation sum.
+  - *Note:* Because the public Kaggle dataset does not include store coordinates, a reference city location was used in Open-Meteo and documented here rather than committing the raw API dump.
+  - *Upload fix:* Open-Meteo's raw CSV headers (such as `temperature_2m_max (°C)`) and top metadata lines were trimmed/renamed to match BigQuery's schema rules (`weather_date`, `temp_max_c`, `temp_min_c`, `precipitation_mm`).
 
 ## Pre-Upload Data Cleaning (Excel)
 Before uploading the restaurant sales CSV to BigQuery (`data-analytics-portfolio-lsmp.portfolio_restaurants.stg_orders`) to run the existing SQL queries, we cleaned the file in Excel so schema auto-detection, joins, and aggregations would work without rewriting the SQL:
