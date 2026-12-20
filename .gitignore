@@ -1,0 +1,14 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+
+# Excel temporary / lock files
+~$*.xlsx
+~$*.xls
+~$*.csv
+
+# Raw API dumps & credentials
+open-meteo_raw*.csv
+*.env
+*.json
+!package.json
