@@ -3,89 +3,46 @@
 ![Restaurant Operations Dashboard Preview](dashboard-preview.png)
 
 ## Executive Summary
-An end-to-end restaurant operations case study combining point-of-sale (POS) order data with daily **Open-Meteo** weather history to evaluate how precipitation, temperature extremes, dayparts, and fulfillment channels shift revenue, average ticket size, and delivery share.
+An end-to-end restaurant operations analysis combining the cleaned Balaji Fast Food Sales dataset (1,000 orders, 348 operating days, `2022-04-01` to `2023-03-30`) with daily **Open-Meteo** weather data (364 loaded days, 0 unmatched dates) in **Google BigQuery** (`portfolio_restaurants`), exported as a CSV for **Tableau Public** with zero Python and zero DAX.
 
-To stay aligned with a SQL-first, zero-Python, zero-DAX workflow across the portfolio:
-- **Project 1 (Hotels):** BigQuery SQL + Looker Studio
-- **Project 2 (E-Commerce):** BigQuery SQL + Power BI Desktop (Import mode + DAX)
-- **Project 3 (Restaurants):** BigQuery SQL + Open-Meteo weather enrichment + **Tableau Public** (static CSV extract, no DAX)
+Total gross revenue is **275,230**. **Clear/Dry** days drive **82.07%** of revenue (225,895; 801.05/day avg), while **Rain** days average **747.50/day** (**-6.68%**) and **259.66** average ticket (**-6.89%** vs. 278.88 on Clear/Dry days). **Night** is the top daypart (**62,075**, **22.55%** of total; **302.80** avg ticket), and **Cash** leads overall payment volume (**48.27%** of revenue, peaking at **57.0%** during Midnight).
 
-> **Data Caveat:** Tableau Public hosts public workbooks using static extracts rather than live warehouse connections. Document the exact POS export window, weather coordinates, and refresh date before publishing, and keep all uploaded files free of PII or sensitive financials.
+## Pre-Upload Data Cleaning (Excel)
+Before uploading the restaurant sales CSV to BigQuery (`data-analytics-portfolio-lsmp.portfolio_restaurants.stg_orders`) to run the existing SQL queries, we cleaned the file in Excel so schema auto-detection, joins, and aggregations would work without rewriting the SQL:
+- **Date standardization:** Normalized mixed `MM/DD/YYYY` and `MM-DD-YYYY` entries into consistent ISO `YYYY-MM-DD` dates covering `2022-04-01` to `2023-03-30` (1,000 rows, 348 unique dates).
+- **Missing payment types:** Filled 107 blank `transaction_type` values with `Unknown` (alongside `Cash`: 476 and `Online`: 417) so no records were silently dropped.
+- **Text & math hygiene:** Trimmed extra whitespace across text columns and verified zero `item_price * quantity != transaction_amount` discrepancies.
 
-## Architecture & Pipeline
-1. **Staging (`data-analytics-portfolio-lsmp.portfolio_restaurants`):**
-   - `stg_orders` — POS order timestamps, order IDs, fulfillment channels (`dine_in`, `pickup`, `delivery`), and order totals.
-   - `dim_weather_daily` — Daily Open-Meteo weather observations (`precipitation_mm`, `temp_max_c`, `temp_min_c`) keyed by date.
-2. **SQL Modeling & Reconciliation:** Materializes `fct_restaurant_daily_ops` with hygiene filters, weather-bucket classification (`Rain`, `Extreme Temp`, `Clear/Dry`), `LAG()`, and a 7-day rolling revenue window (`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW`).
-3. **BI Extract & Publishing:** Export `fct_restaurant_daily_ops` as a CSV from BigQuery, build the 3-band dashboard in Tableau Public Desktop, publish publicly, and embed the workbook into the Google AI Studio portfolio.
+## Reconciliation & Audit (Query 2)
+| Raw Order Rows | Excluded Invalid Orders | Weather Days Loaded | Unmatched Weather Days | Mart Gross Revenue |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0 | 364 | 0 | 275,230 |
 
-## Key Results & Metrics
-Populate these figures from your exported CSV and Tableau Public workbook once loaded:
-- **Operating Window:** `<Start Date>` – `<End Date>` (`<N>` operating days)
-- **Gross Revenue:** `$<Amount>`
-- **Total Orders:** `<Count>`
-- **Average Ticket:** `$<Amount>`
-- **Delivery Revenue Share:** `<Pct>%`
-- **Primary Weather Takeaway:** `<e.g., Rain days shift mix toward delivery; clear/dry days anchor on-premise volume>`
+## Weather Performance (Query 3)
+| Weather Bucket | Operating Days | Total Orders | Total Revenue | Avg Daily Revenue | Avg Ticket | % of Total Revenue |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clear/Dry | 282 | 810 | 225,895 | 801.05 | 278.88 | 82.07% |
+| Rain | 66 | 190 | 49,335 | 747.50 | 259.66 | 17.93% |
 
-## SQL Queries (BigQuery)
+## Daypart & Payment Channel Mix (Query 4)
+| Daypart | Payment Channel | Orders | Revenue | % Within Daypart |
+| :--- | :--- | ---: | ---: | ---: |
+| 1. Morning | cash | 92 | 23,700 | 44.1% |
+| 1. Morning | online | 76 | 23,210 | 43.2% |
+| 1. Morning | unknown | 22 | 6,820 | 12.7% |
+| 2. Afternoon | cash | 91 | 25,295 | 44.9% |
+| 2. Afternoon | online | 90 | 23,860 | 42.3% |
+| 2. Afternoon | unknown | 24 | 7,190 | 12.8% |
+| 3. Evening | cash | 103 | 25,570 | 48.8% |
+| 3. Evening | online | 82 | 21,935 | 41.9% |
+| 3. Evening | unknown | 16 | 4,850 | 9.3% |
+| 4. Night | cash | 92 | 29,360 | 47.3% |
+| 4. Night | online | 90 | 24,080 | 38.8% |
+| 4. Night | unknown | 23 | 8,635 | 13.9% |
+| 5. Midnight | cash | 98 | 28,915 | 57.0% |
+| 5. Midnight | online | 79 | 17,510 | 34.5% |
+| 5. Midnight | unknown | 22 | 4,300 | 8.5% |
 
-### 1. Daily Ops Mart & Weather Join (`sql/01_mart_and_weather.sql`)
-```sql
-CREATE OR REPLACE TABLE `data-analytics-portfolio-lsmp.portfolio_restaurants.fct_restaurant_daily_ops` AS
-WITH orders_clean AS (
-  SELECT
-    DATE(order_timestamp) AS order_date,
-    EXTRACT(HOUR FROM order_timestamp) AS order_hour,
-    COALESCE(NULLIF(TRIM(channel), ''), 'unknown') AS channel,
-    order_id,
-    CAST(order_total_usd AS NUMERIC) AS order_total_usd
-  FROM `data-analytics-portfolio-lsmp.portfolio_restaurants.stg_orders`
-  WHERE order_id IS NOT NULL
-    AND order_timestamp IS NOT NULL
-    AND order_total_usd > 0
-),
-daily_orders AS (
-  SELECT
-    order_date,
-    COUNT(DISTINCT order_id) AS total_orders,
-    SUM(order_total_usd) AS gross_revenue_usd,
-    SAFE_DIVIDE(SUM(order_total_usd), COUNT(DISTINCT order_id)) AS avg_ticket_usd,
-    SUM(CASE WHEN channel = 'delivery' THEN order_total_usd ELSE 0 END) AS delivery_revenue_usd,
-    SUM(CASE WHEN channel IN ('dine_in', 'pickup') THEN order_total_usd ELSE 0 END) AS on_premise_revenue_usd
-  FROM orders_clean
-  GROUP BY order_date
-),
-weather_clean AS (
-  SELECT
-    DATE(weather_date) AS weather_date,
-    precipitation_mm,
-    temp_max_c,
-    temp_min_c,
-    CASE
-      WHEN precipitation_mm >= 1.0 THEN 'Rain'
-      WHEN temp_max_c >= 35 OR temp_min_c <= 0 THEN 'Extreme Temp'
-      ELSE 'Clear/Dry'
-    END AS weather_bucket
-  FROM `data-analytics-portfolio-lsmp.portfolio_restaurants.dim_weather_daily`
-)
-SELECT
-  d.order_date,
-  COALESCE(w.weather_bucket, 'Unmatched') AS weather_bucket,
-  w.precipitation_mm,
-  w.temp_max_c,
-  w.temp_min_c,
-  d.total_orders,
-  d.gross_revenue_usd,
-  d.avg_ticket_usd,
-  d.delivery_revenue_usd,
-  d.on_premise_revenue_usd,
-  SAFE_DIVIDE(d.delivery_revenue_usd, d.gross_revenue_usd) AS delivery_revenue_share,
-  LAG(d.gross_revenue_usd) OVER (ORDER BY d.order_date) AS prev_day_revenue_usd,
-  SUM(d.gross_revenue_usd) OVER (
-    ORDER BY d.order_date
-    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
-  ) AS rolling_7d_revenue_usd
-FROM daily_orders d
-LEFT JOIN weather_clean w
-  ON d.order_date = w.weather_date;
+## Recommendations
+- Protect ticket size on **Rain** days with combo/add-on prompts to close the **6.89%** average-ticket gap against **Clear/Dry** days.
+- Align staffing and prep peaks with **Night** (**62,075** revenue, **302.80** avg ticket) while keeping cash-handling readiness strong for **Evening** and **Midnight**.
